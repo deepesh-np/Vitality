@@ -13,6 +13,7 @@
     "build": "npm run build --workspace=frontend",
     "start": "node server/index.js",
     "dev": "npm run build && node server/index.js",
-    "lint": "npm run lint --workspace=frontend"
+    "lint": "npm run lint --workspace=frontend",
+    "seed:vendors": "node server/seed_vendors.js"
   }
 }
