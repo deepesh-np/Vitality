@@ -1,6 +1,6 @@
 const express = require("express");
 const { createOrder, verifyPayment } = require("../controllers/paymentcontroller");
-const { protect } = require("../middleware/authMiddleware");
+const { protect } = require("../middleware/authmiddleware");
 
 const router = express.Router();
 

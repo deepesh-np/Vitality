@@ -1,6 +1,16 @@
 const Groq = require("groq-sdk");
 
-const groq = new Groq({ apiKey: process.env.GROQ_API_KEY });
+let groqInstance = null;
+
+const getGroqClient = () => {
+  if (!process.env.GROQ_API_KEY) {
+    return null;
+  }
+  if (!groqInstance) {
+    groqInstance = new Groq({ apiKey: process.env.GROQ_API_KEY });
+  }
+  return groqInstance;
+};
 
 const visionModels = [
   "meta-llama/llama-4-scout-17b-16e-instruct",
@@ -23,6 +33,13 @@ const textModels = [
 ];
 
 const callGroqWithFallback = async (options, models) => {
+  const groq = getGroqClient();
+  if (!groq) {
+    const err = new Error("GROQ_API_KEY is not configured.");
+    err.statusCode = 503;
+    throw err;
+  }
+
   let lastError;
   for (const model of models) {
     try {
@@ -40,4 +57,4 @@ const callGroqWithFallback = async (options, models) => {
   throw lastError;
 };
 
-module.exports = { groq, visionModels, textModels, callGroqWithFallback };
+module.exports = { get groq() { return getGroqClient(); }, visionModels, textModels, callGroqWithFallback };

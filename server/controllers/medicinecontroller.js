@@ -556,18 +556,77 @@ const getNearbyPharmacies = async (req, res) => {
 // ─── @route   GET /api/medicines/info ────────────────────────────────────────
 // @desc    Proxy to Python scrapper for detailed drug information
 // @access  Public
+const isBlockedHostname = (hostname) => {
+  const lower = hostname.toLowerCase();
+  if (
+    lower === "localhost" ||
+    lower === "::1" ||
+    lower === "[::1]" ||
+    lower === "0.0.0.0" ||
+    lower.endsWith(".local") ||
+    lower.endsWith(".internal")
+  ) {
+    return true;
+  }
+  const ipv4Match = lower.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (ipv4Match) {
+    const [a, b] = [Number(ipv4Match[1]), Number(ipv4Match[2])];
+    if (
+      a === 10 ||
+      a === 127 ||
+      a === 0 ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168)
+    ) {
+      return true;
+    }
+  }
+  return false;
+};
+
 const getDrugInfo = async (req, res) => {
   try {
     const { url } = req.query;
 
-    if (!url) {
+    if (!url || typeof url !== "string") {
       return res.status(400).json({
         success: false,
         message: "Drug info URL is required. Provide a valid drug page URL.",
       });
     }
 
-    const response = await fetch(`${SCRAPPER_URL}/scrape?url=${encodeURIComponent(url)}`);
+    let parsedUrl;
+    try {
+      parsedUrl = new URL(url);
+    } catch {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid URL format.",
+      });
+    }
+
+    if (
+      (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") ||
+      isBlockedHostname(parsedUrl.hostname)
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Provided URL is not allowed.",
+      });
+    }
+
+    if (!process.env.SCRAPPER_URL) {
+      return res.status(503).json({
+        success: false,
+        message: "Drug info service is not configured on this server.",
+      });
+    }
+
+    const response = await fetch(
+      `${process.env.SCRAPPER_URL.replace(/\/+$/, "")}/scrape?url=${encodeURIComponent(parsedUrl.toString())}`,
+      { signal: AbortSignal.timeout(10000) }
+    );
 
     if (!response.ok) {
       return res.status(response.status).json({

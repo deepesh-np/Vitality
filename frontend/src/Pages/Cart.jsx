@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import axios from 'axios';
+import api from '../services/api';
 import { useNavigate } from 'react-router-dom';
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
@@ -29,9 +29,7 @@ const Cart = () => {
 
   const fetchCart = async () => {
     try {
-      const res = await axios.get('http://localhost:5000/api/cart', {
-        withCredentials: true
-      });
+      const res = await api.get('/cart');
       const fetchedCart = res.data.cart || [];
       setCart(fetchedCart);
       setSelectedItems(fetchedCart.map(i => i._id));
@@ -50,9 +48,7 @@ const Cart = () => {
     if (newQty < 1) return removeFromCart(itemId);
 
     try {
-      const res = await axios.put(`http://localhost:5000/api/cart/${itemId}`, 
-      { quantity: newQty }, 
-      { withCredentials: true });
+      const res = await api.put(`/cart/${itemId}`, { quantity: newQty });
       setCart(res.data.cart);
     } catch (error) {
       console.error('Quantity update failed', error);
@@ -66,9 +62,7 @@ const Cart = () => {
 
   const removeFromCart = async (itemId) => {
     try {
-      const res = await axios.delete(`http://localhost:5000/api/cart/${itemId}`, {
-        withCredentials: true
-      });
+      const res = await api.delete(`/cart/${itemId}`);
       setCart(res.data.cart);
     } catch (error) {
       console.error('Remove failed', error);
@@ -86,15 +80,17 @@ const Cart = () => {
       }
 
       // 1. Create order
-      const orderRes = await axios.post('http://localhost:5000/api/payment/create-order', payload, {
-        withCredentials: true
-      });
+      const orderRes = await api.post('/payment/create-order', payload);
 
       const { razorpayOrder, razorpayKeyId, grandTotal } = orderRes.data;
+      if (!razorpayKeyId) {
+        alert('Payment gateway is not configured right now.');
+        return;
+      }
 
       // 2. Open Razorpay
       const options = {
-        key: razorpayKeyId || 'dummy_test_id',
+        key: razorpayKeyId,
         amount: razorpayOrder.amount,
         currency: razorpayOrder.currency,
         name: "QuickMed Cart Checkout",
@@ -102,12 +98,12 @@ const Cart = () => {
         order_id: razorpayOrder.id,
         handler: async function (response) {
           try {
-            await axios.post('http://localhost:5000/api/payment/verify', {
+            await api.post('/payment/verify', {
               razorpay_order_id: response.razorpay_order_id,
               razorpay_payment_id: response.razorpay_payment_id,
               razorpay_signature: response.razorpay_signature,
               selectedItemIds: selectedItems
-            }, { withCredentials: true });
+            });
             
             // Auto-generate detailed PDF Receipt
             try {

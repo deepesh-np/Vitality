@@ -1,24 +1,38 @@
 const jwt = require("jsonwebtoken");
 const { validationResult } = require("express-validator");
 const User = require("../models/User");
+const { getJwtSecret, safeEqual } = require("../utils/secrets");
 
 // ─── Helper: Generate JWT ────────────────────────────────────────────────────
 const generateToken = (userId) => {
-  return jwt.sign({ id: userId }, process.env.JWT_SECRET, {
+  return jwt.sign({ id: userId }, getJwtSecret(), {
     expiresIn: process.env.JWT_EXPIRES_IN || "7d",
   });
+};
+
+// Helper: build proxy-aware cookie options compatible with HTTPS & iframe previews
+const buildCookieOptions = (req, expires) => {
+  const isSecure =
+    req.secure ||
+    req.headers["x-forwarded-proto"] === "https" ||
+    process.env.NODE_ENV === "production";
+
+  return {
+    expires,
+    httpOnly: true,
+    secure: isSecure,
+    sameSite: isSecure ? "none" : "lax",
+    ...(isSecure ? { partitioned: true } : {}),
+  };
 };
 
 // Helper: send token response
 const sendTokenResponse = (user, statusCode, res, message = "Success") => {
   const token = generateToken(user._id);
-
-  const cookieOptions = {
-    expires: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000), // 7 days
-    httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
-    sameSite: "strict",
-  };
+  const cookieOptions = buildCookieOptions(
+    res.req,
+    new Date(Date.now() + 7 * 24 * 60 * 60 * 1000)
+  );
 
   res
     .status(statusCode)
@@ -51,7 +65,13 @@ const register = async (req, res) => {
 
     // Admin registration requires a secret key (set in .env)
     if (role === "admin") {
-      if (!adminSecret || adminSecret !== process.env.ADMIN_SECRET) {
+      if (!process.env.ADMIN_SECRET) {
+        return res.status(503).json({
+          success: false,
+          message: "Admin registration is not configured on this server.",
+        });
+      }
+      if (!adminSecret || !safeEqual(adminSecret, process.env.ADMIN_SECRET)) {
         return res.status(403).json({
           success: false,
           message: "Invalid admin secret key.",
@@ -87,7 +107,7 @@ const register = async (req, res) => {
     sendTokenResponse(user, 201, res, message);
   } catch (error) {
     console.error("Register error:", error);
-    res.status(500).json({ success: false, message: error });
+    res.status(500).json({ success: false, message: "Registration failed. Please try again." });
   }
 };
 
@@ -124,7 +144,7 @@ const login = async (req, res) => {
     sendTokenResponse(user, 200, res, "Login successful.");
   } catch (error) {
     console.error("Login error:", error);
-    res.status(500).json({ success: false, message: error});
+    res.status(500).json({ success: false, message: "Login failed. Please try again." });
   }
 };
 
@@ -148,10 +168,7 @@ const getMe = async (req, res) => {
 const logout = (req, res) => {
   res
     .status(200)
-    .cookie("token", "none", {
-      expires: new Date(Date.now() + 5 * 1000),
-      httpOnly: true,
-    })
+    .cookie("token", "", buildCookieOptions(req, new Date(0)))
     .json({ success: true, message: "Logged out successfully." });
 };
 

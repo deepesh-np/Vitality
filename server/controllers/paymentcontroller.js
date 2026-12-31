@@ -95,10 +95,19 @@ const createOrder = async (req, res) => {
             return res.status(400).json({ success: false, message: "Minimum order amount is ₹50" });
         }
 
-        // Initialize Razorpay
+        // Initialize Razorpay (require configured keys in production)
+        const keyId = process.env.RAZORPAY_KEY_ID;
+        const keySecret = process.env.RAZORPAY_KEY_SECRET;
+        if (!keyId || !keySecret) {
+            return res.status(503).json({
+                success: false,
+                message: "Payment gateway is not configured on this server.",
+            });
+        }
+
         const razorpayInstance = new Razorpay({
-            key_id: process.env.RAZORPAY_KEY_ID || 'dummy_test_id',
-            key_secret: process.env.RAZORPAY_KEY_SECRET || 'dummy_test_secret',
+            key_id: keyId,
+            key_secret: keySecret,
         });
 
         // Receipt must be <= 40 chars
@@ -130,7 +139,7 @@ const createOrder = async (req, res) => {
         res.status(200).json({
             success: true,
             razorpayOrder,
-            razorpayKeyId: process.env.RAZORPAY_KEY_ID || 'dummy_test_id',
+            razorpayKeyId: keyId,
             pendingOrderIds: createdOrders,
             totalMedicinePrice,
             totalDeliveryFee,
@@ -139,8 +148,8 @@ const createOrder = async (req, res) => {
 
     } catch (error) {
         console.error("CreateOrder Error:", error);
-        const errorMsg = error.error?.description || error.message || "Server error during order creation";
-        res.status(500).json({ success: false, message: errorMsg, details: error });
+        const errorMsg = error.error?.description || "Unable to create payment order. Please try again.";
+        res.status(500).json({ success: false, message: errorMsg });
     }
 };
 
@@ -149,26 +158,45 @@ const createOrder = async (req, res) => {
 // @access  Private
 const verifyPayment = async (req, res) => {
     try {
+        const keySecret = process.env.RAZORPAY_KEY_SECRET;
+        if (!keySecret) {
+            return res.status(503).json({
+                success: false,
+                message: "Payment gateway is not configured on this server.",
+            });
+        }
+
         const { razorpay_order_id, razorpay_payment_id, razorpay_signature, selectedItemIds } = req.body;
+        if (
+            typeof razorpay_order_id !== "string" ||
+            typeof razorpay_payment_id !== "string" ||
+            typeof razorpay_signature !== "string"
+        ) {
+            return res.status(400).json({ success: false, message: "Invalid payment verification payload." });
+        }
 
         const body = razorpay_order_id + "|" + razorpay_payment_id;
 
         const expectedSignature = crypto
-            .createHmac("sha256", process.env.RAZORPAY_KEY_SECRET || 'dummy_test_secret')
-            .update(body.toString())
+            .createHmac("sha256", keySecret)
+            .update(body)
             .digest("hex");
 
-        const isAuthentic = expectedSignature === razorpay_signature;
+        const expectedBuf = Buffer.from(expectedSignature, "utf8");
+        const receivedBuf = Buffer.from(razorpay_signature, "utf8");
+        const isAuthentic =
+            expectedBuf.length === receivedBuf.length &&
+            crypto.timingSafeEqual(expectedBuf, receivedBuf);
 
         if (isAuthentic) {
-            // Payment success. Update orders
+            // Payment success. Update only orders belonging to the authenticated user
             await Order.updateMany(
-                { razorpayOrderId: razorpay_order_id },
+                { razorpayOrderId: razorpay_order_id, user: req.user._id },
                 { $set: { status: "Confirmed", paymentStatus: "Paid", razorpayPaymentId: razorpay_payment_id } }
             );
 
             // Remove only the selected/paid items from Cart
-            if (selectedItemIds && selectedItemIds.length > 0) {
+            if (Array.isArray(selectedItemIds) && selectedItemIds.length > 0) {
                 await User.findByIdAndUpdate(req.user._id, { 
                     $pull: { cart: { _id: { $in: selectedItemIds } } } 
                 });
@@ -178,7 +206,7 @@ const verifyPayment = async (req, res) => {
         } else {
             // Payment failed / signature mismatch
             await Order.updateMany(
-                { razorpayOrderId: razorpay_order_id },
+                { razorpayOrderId: razorpay_order_id, user: req.user._id },
                 { $set: { paymentStatus: "Failed" } }
             );
             res.status(400).json({ success: false, message: "Payment verification failed" });

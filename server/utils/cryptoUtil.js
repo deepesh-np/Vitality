@@ -1,10 +1,10 @@
 const crypto = require("crypto");
+const { getEncryptionSecret } = require("./secrets");
 
 // Configuration
 const algorithm = "aes-256-cbc";
-const secretToken = process.env.ENCRYPTION_SECRET || "default_secure_medical_secret_hackathon";
 // Generate exactly 32 bytes using SHA-256
-const key = crypto.createHash("sha256").update(secretToken).digest();
+const getKey = () => crypto.createHash("sha256").update(getEncryptionSecret()).digest();
 
 /**
  * Encrypt a plain text string.
@@ -16,7 +16,7 @@ const encrypt = (text) => {
   try {
     // 16 bytes IV
     const iv = crypto.randomBytes(16);
-    const cipher = crypto.createCipheriv(algorithm, key, iv);
+    const cipher = crypto.createCipheriv(algorithm, getKey(), iv);
     let encrypted = cipher.update(text, "utf8", "hex");
     encrypted += cipher.final("hex");
     // Return iv:encryptedData
@@ -42,7 +42,7 @@ const decrypt = (text) => {
     const iv = Buffer.from(textParts.shift(), "hex");
     const encryptedText = Buffer.from(textParts.join(":"), "hex");
 
-    const decipher = crypto.createDecipheriv(algorithm, key, iv);
+    const decipher = crypto.createDecipheriv(algorithm, getKey(), iv);
     let decrypted = decipher.update(encryptedText, "hex", "utf8");
     decrypted += decipher.final("utf8");
 
